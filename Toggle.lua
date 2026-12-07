@@ -46,7 +46,8 @@ local TRIGGER = [[
     local other = t == "LT" and "RT" or "LT"
     if down then
         owner:SetAttribute("ck-held-" .. t, true)
-        owner:SetAttribute("ck-used-" .. t, nil)
+        -- Jeff: "used" is kept until every trigger is up, so a trigger that
+        -- chatters (up, down) during a quick cast isn't taken for a tap
         if owner:GetAttribute("ck-held-" .. other) then owner:SetAttribute("ck-both", true) end
     else
         owner:SetAttribute("ck-held-" .. t, nil)
@@ -71,6 +72,10 @@ local TRIGGER = [[
                 owner:SetAttribute("ck-on-" .. other, nil)
             end
         end
+        if not owner:GetAttribute("ck-held-" .. other) then
+            owner:SetAttribute("ck-used-LT", nil)
+            owner:SetAttribute("ck-used-RT", nil)
+        end
     end
     owner:RunAttribute("ck-apply")
     return false
@@ -83,11 +88,22 @@ local RELAY = [[
 ]]
 
 -- The layer on (held or toggled; both triggers pressed together: the
--- bottom bar until both are let go) into the keys' bindings
+-- bottom bar until both are let go; a trigger held over the toggled one)
+-- into the keys' bindings
 local APPLY = [[
-    local both = self:GetAttribute("ck-both")
-    local lt = self:GetAttribute("ck-on-LT") or self:GetAttribute("ck-held-LT") or both
-    local rt = self:GetAttribute("ck-on-RT") or self:GetAttribute("ck-held-RT") or both
+    -- Jeff: what is held right now decides the layer, in realtime: the one
+    -- held, or both held; let go of one of two, the bar of the one still held at once. Over the
+    -- toggled one: pressing RT while LT is on goes straight to RT, not
+    -- through LT+RT. Let go (used with a button), the toggled layer is back;
+    -- held alone and let go, the trigger toggles as usual
+    local hl, hr = self:GetAttribute("ck-held-LT"), self:GetAttribute("ck-held-RT")
+    local both = hl and hr
+    local lt, rt
+    if both or hl or hr then
+        lt, rt = both or hl, both or hr
+    else
+        lt, rt = self:GetAttribute("ck-on-LT"), self:GetAttribute("ck-on-RT")
+    end
     local layer = (lt and "LT" or "") .. (rt and "RT" or "")
     self:SetAttribute("ck-layer", layer)
     if layer == self:GetAttribute("ck-bound") then return end
@@ -118,10 +134,33 @@ function T:Build()
         b:RegisterForClicks("AnyDown", "AnyUp")
         b:SetAttribute("ck-trigger", t)
         SecureHandlerWrapScript(b, "OnClick", h, TRIGGER)
+        b:HookScript("PostClick", function(_, _, down)
+            if CK.db.settings.debug then
+                local a = function(k) return tostring(h:GetAttribute(k)) end
+                CK:Print("%s %s -> layer=%s onLT=%s onRT=%s heldLT=%s heldRT=%s usedLT=%s usedRT=%s", t, down and "down" or "up",
+                    a("ck-layer"), a("ck-on-LT"), a("ck-on-RT"), a("ck-held-LT"), a("ck-held-RT"), a("ck-used-LT"), a("ck-used-RT"))
+            end
+        end)
         b:Hide()
         self.triggers[t] = b
     end
     self.relays = {}
+    -- A form shift clears the toggles even in combat: a state driver runs
+    -- in the secure environment, where the attributes can be written
+    local fs = CreateFrame("Frame", "ControllerKeyboardToggleForm", UIParent, "SecureHandlerStateTemplate")
+    SecureHandlerSetFrameRef(fs, "toggle", h)
+    fs:SetAttribute("_onstate-ckform", [[
+        local h = self:GetFrameRef("toggle")
+        if not h or self:GetAttribute("ck-form-seen") == newstate then return end
+        local first = self:GetAttribute("ck-form-seen") == nil
+        self:SetAttribute("ck-form-seen", newstate)
+        if first then return end
+        h:SetAttribute("ck-on-LT", nil)
+        h:SetAttribute("ck-on-RT", nil)
+        h:RunAttribute("ck-apply")
+    ]])
+    RegisterStateDriver(fs, "ckform", "[stance:1] s1; [stance:2] s2; [stance:3] s3; [stance:4] s4; [stance:5] s5; [stance:6] s6; s0")
+    self.formDriver = fs
 end
 
 -- A relay: "/click" the target on the press, the triggers held told. The
@@ -205,9 +244,24 @@ function T:Apply()
     local h = self.header
     ClearOverrideBindings(h)
     h:SetAttribute("ck-bound", nil)
-    h:SetAttribute("ck-held-LT", nil)
-    h:SetAttribute("ck-held-RT", nil)
-    h:SetAttribute("ck-both", nil)
+    -- Jeff: an apply that lands while a trigger is physically held (the game
+    -- rebinding the pad after a cast) must not forget it: held and used are
+    -- kept for a trigger still down, so its release isn't taken for a tap
+    local function down(key)
+        local ok, d = pcall(IsKeyDown, key)
+        return ok and d and true or nil
+    end
+    local dl, dr = down(TRIGGERS.LT), down(TRIGGERS.RT)
+    h:SetAttribute("ck-held-LT", dl)
+    h:SetAttribute("ck-held-RT", dr)
+    h:SetAttribute("ck-both", (dl and dr) and h:GetAttribute("ck-both") or nil)
+    if not (dl or dr) then
+        h:SetAttribute("ck-used-LT", nil)
+        h:SetAttribute("ck-used-RT", nil)
+    end
+    if CK.db.settings.debug then
+        CK:Print("toggle apply: core=%s on=%s heldLT=%s heldRT=%s", tostring(M:CoreActive()), tostring(self:On()), tostring(dl), tostring(dr))
+    end
     self.keys = {}
     if not self:On() then
         h:SetAttribute("ck-on-LT", nil)
@@ -276,6 +330,14 @@ end
 function T:Layer()
     if not (self.header and self:On()) then return "" end
     return self.header:GetAttribute("ck-layer") or ""
+end
+
+-- The layer toggled on (not just held): "", "LT", "RT", "LTRT"
+function T:Toggled()
+    local h = self.header
+    if not (h and self:On()) then return "" end
+    local lt, rt = h:GetAttribute("ck-on-LT"), h:GetAttribute("ck-on-RT")
+    return (lt and rt) and "LTRT" or lt and "LT" or rt and "RT" or ""
 end
 
 -- Leaving combat: back to the top bar (option)
@@ -455,7 +517,13 @@ function T:BuildView()
         elapsed = elapsed + dt
         if elapsed < 0.05 then return end
         elapsed = 0
-        T:Draw()
+        local ok, err = pcall(T.Draw, T)
+        if not ok and CK.db.settings.debug and err ~= T.lastDrawError then
+            T.lastDrawError = err
+            CK:Print("DRAW ERROR: %s", tostring(err))
+        elseif ok then
+            T.lastDrawError = nil
+        end
     end)
     -- The option off (or anything hiding it): the game's own back
     v:SetScript("OnHide", function()
@@ -498,9 +566,21 @@ end
 
 -- The game's buttons (and textures) made invisible, their alpha before kept
 local hidden = {}
+local hooked, ours = {}, false
 function T:HideGame(region, keep)
     if hidden[region] == nil then hidden[region] = region:GetAlpha() or 1 end
+    -- The game sets its alpha too while we hold it at 0 (its active-bar look
+    -- changing with the real trigger): that is the alpha to give back, not
+    -- the one read when we first hid it (stale: left buttons dark)
+    if not hooked[region] then
+        hooked[region] = true
+        hooksecurefunc(region, "SetAlpha", function(r, a)
+            if not ours and hidden[r] ~= nil and type(a) == "number" then hidden[r] = a end
+        end)
+    end
+    ours = true
     region:SetAlpha(0)
+    ours = false
     keep[region] = true
 end
 
@@ -508,8 +588,10 @@ end
 function T:ShowGame(keep)
     for region, alpha in pairs(hidden) do
         if not (keep and keep[region]) then
-            region:SetAlpha(alpha)
             hidden[region] = nil
+            ours = true
+            region:SetAlpha(alpha)
+            ours = false
         end
     end
 end
@@ -551,6 +633,19 @@ local function paint(s, over, action, tinted)
         end
     end
     s.icon:SetShown(icon ~= nil)
+    -- An empty slot wears the game's own empty background (not black)
+    local sb = icon == nil and over.SlotArt
+    local sbAtlas = type(sb) == "table" and sb.GetAtlas and sb:IsShown() and select(2, pcall(sb.GetAtlas, sb))
+    if type(sbAtlas) == "string" and sbAtlas ~= "" then s.emptyAtlas = sbAtlas end
+    if icon == nil and s.emptyAtlas then
+        if s.bgMode ~= s.emptyAtlas then
+            s.bg:SetAtlas(s.emptyAtlas)
+            s.bgMode = s.emptyAtlas
+        end
+    elseif s.bgMode then
+        s.bg:SetColorTexture(0.03, 0.03, 0.03, 1)
+        s.bgMode = nil
+    end
     -- The game's tint of its icon, on ours (the action is the button's own)
     local r, g, b = 1, 1, 1
     if tinted and action:find("^bar:") and over.icon and over.icon.GetVertexColor then
@@ -585,11 +680,28 @@ end
 
 -- The game's active look given to the bar on: its buttons large, the top
 -- bar's small, the game's own of both invisible
-function T:DrawActive(layer, bar)
+function T:DrawActive(layer, bar, stuck)
     local v = self.view
     local P = CK.Paddles
     local keep = {}
-    for _, list in ipairs({ { v.slots, bar, layer, "large" }, { v.topSlots, "top", "", "small" } }) do
+    local lists = { { v.slots, bar, layer, "large" }, { v.topSlots, "top", "", "small" } }
+    if stuck then
+        -- The top bar large (the one that should be active); the bar the game
+        -- is stuck on drawn small, its own place for a bar not active, the
+        -- game's enlarged buttons of it hidden. The other bars are the game's
+        local stuckBar, stuckLayer
+        for l, name in pairs(CK.Mapping.LAYER_BAR) do
+            local b = name ~= "top" and P:LiveButton("bar:" .. name .. ":a")
+            if b and b.collapsed == false then stuckBar, stuckLayer = name, l end
+        end
+        lists = { { v.slots, "top", "", "large" } }
+        if stuckBar then
+            lists[2] = { v.topSlots, stuckBar, stuckLayer, "small" }
+        else
+            for _, s in pairs(v.topSlots) do s:Hide() end
+        end
+    end
+    for _, list in ipairs(lists) do
         local slots, which, l, to = list[1], list[2], list[3], list[4]
         for key, s in pairs(slots) do
             local over = P:LiveButton("bar:" .. which .. ":" .. key)
@@ -606,20 +718,71 @@ function T:DrawActive(layer, bar)
     end
     -- The game's background of its active bar (Edit Mode: highlight), from
     -- the top bar to the bar on
+    -- Every bar's own focus is hidden (the game moves it to the bar of the
+    -- trigger really held: two lit at once, one over the other, was the
+    -- dark and the faint); ours is drawn from the one the game shows
     local top, on = barFrame("top"), barFrame(bar)
-    local focus = top and top.BackgroundFocus
-    if focus and focus.IsShown and focus:IsShown() and on and on.IsVisible and on:IsVisible() and focus.GetAtlas and focus:GetAtlas() then
+    local focus, fbar
+    for _, name in ipairs({ "top", "left", "right", "bottom", "center", "both" }) do
+        local b = barFrame(name)
+        local f = b and b.BackgroundFocus
+        if f and f.IsShown and f:IsShown() then
+            if not focus and f.GetAtlas and f:GetAtlas() then focus, fbar = f, b end
+            self:HideGame(f, keep)
+        end
+    end
+    for key, b in pairs((GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit and GamepadMainActionBarFrame.PageUnit.actionBars) or {}) do
+        local f = type(b) == "table" and b.BackgroundFocus
+        if f and f.IsShown and f:IsShown() then
+            if not focus and f.GetAtlas and f:GetAtlas() then focus, fbar = f, b end
+            self:HideGame(f, keep)
+        end
+    end
+    top = fbar or top
+    -- (a shapeshift makes the game drop its focus for a moment: the last one
+    -- seen is kept, so the bar toggled stays lit through it)
+    local gone = not focus and layer ~= "" and self.lastFocus
+    if gone then focus, top = self.lastFocus, self.lastFocusTop or top end
+    self.focusWhy = (focus and "focus" or "nofocus") .. (on and (on:IsVisible() and "/onvis" or "/onhidden") or "/noon") .. (gone and "/gone" or "")
+    -- (the bar's frame is hidden for a moment by a shapeshift: it keeps its place, so it is still anchored to)
+    -- A bar only held (a quick cast) is not lit: only the one toggled on
+    if focus and on and (stuck or layer == self:Toggled()) then
         local plain = CK.Plain
-        local tx, ty = top:GetCenter()
-        local fx, fy = focus:GetCenter()
-        local w, h = focus:GetSize()
-        tx, ty, fx, fy, w, h = plain(tx), plain(ty), plain(fx), plain(fy), plain(w), plain(h)
-        -- (secret, the game's build of 2 November 2026: the game's own left)
+        local tx, ty, fx, fy, w, h
+        if not gone then
+            tx, ty = top:GetCenter()
+            fx, fy = focus:GetCenter()
+            w, h = focus:GetSize()
+            tx, ty, fx, fy, w, h = plain(tx), plain(ty), plain(fx), plain(fy), plain(w), plain(h)
+            self.lastFocus, self.lastFocusTop = focus, top
+        end
+        local atlas = focus.GetAtlas and focus:GetAtlas()
+        if type(atlas) ~= "string" then atlas = nil end
+        self.focusGeo = self.focusGeo or {}
+        local geo = self.focusGeo[bar]
+        -- (secret, in combat: the numbers can't be read; the last ones read
+        -- for that bar are used, else the bar's own focus region is followed)
         if tx and ty and fx and fy and w and h then
-            v.focus:SetAtlas(focus:GetAtlas())
+            geo = { fx - tx, fy - ty, w, h, atlas = atlas }
+            self.focusGeo[bar] = geo
+        end
+        atlas = atlas or (geo and geo.atlas)
+        self.focusWhy = self.focusWhy .. "/atlas=" .. tostring(atlas) .. "/geo=" .. tostring(geo ~= nil)
+        if atlas then
+            v.focus:SetAtlas(atlas)
+            -- As faint as the game's own (it was drawn fully opaque: the
+            -- bars the game lit faintly came out dark)
+            if not gone then self.lastAlpha = hidden[focus] end
+            v.focus:SetAlpha(gone and self.lastAlpha or hidden[focus] or 1)
             v.focus:ClearAllPoints()
-            v.focus:SetPoint("CENTER", on, "CENTER", fx - tx, fy - ty)
-            v.focus:SetSize(w, h)
+            if geo then
+                v.focus:SetPoint("CENTER", on, "CENTER", geo[1], geo[2])
+                v.focus:SetSize(geo[3], geo[4])
+            elseif on.BackgroundFocus then
+                v.focus:SetAllPoints(on.BackgroundFocus)
+            else
+                v.focus:SetAllPoints(on)
+            end
             v.focus:Show()
             self:HideGame(focus, keep)
         else
@@ -637,7 +800,17 @@ function T:Halo(layer)
     local v = self.view
     local unit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
     local icon = layer and unit and unit[GAME_TRIGGER_ICON[layer] or ""]
-    if not (icon and icon.IsVisible and icon:IsVisible() and CK.Plain((icon:GetCenter()))) then layer = nil end
+    if not (icon and icon.IsVisible and icon:IsVisible() and CK.Plain((icon:GetCenter()))) then
+        if layer and CK.db.settings.debug then
+            local key = layer .. tostring(icon) .. tostring(icon and icon:IsVisible())
+            if self.haloWarn ~= key then
+                self.haloWarn = key
+                local function vis(n) local i = unit and unit[n]; return i and tostring(i:IsVisible()) or "none" end
+                CK:Print("halo: no icon for %s (Left %s, Right %s, Centered %s)", layer, vis("LeftIcon"), vis("RightIcon"), vis("CenteredIcons"))
+            end
+        end
+        layer = nil
+    end
     local sides = layer and (layer == "LTRT" and { "L", "R" } or { layer == "RT" and "R" or "L" }) or {}
     local fresh = layer ~= self.haloLayer
     self.haloLayer = layer
@@ -693,9 +866,73 @@ function T:Halo(layer)
     end
 end
 
+-- Debug only: when anything else (FormBars rewrites every native button's
+-- actionpage, and its Enforce ticker calls UpdateAction on a mismatch)
+-- changes the game's buttons while a bar is toggled, say so with the time
+-- of the last trigger event, to see whether that lines up with the glitches
+function T:Spy()
+    self.spied = true
+    -- Debug only: what the game's bar objects hold (names and types), once,
+    -- to find what sets its active bar
+    if CK.db.settings.debug then
+        local function dump(label, obj)
+            if type(obj) ~= "table" then return end
+            local names = {}
+            local function add(t, tag)
+                for k, val in pairs(t) do
+                    if type(k) == "string" then names[#names + 1] = format("%s%s:%s", tag, k, type(val):sub(1, 1)) end
+                end
+            end
+            add(obj, "")
+            local mt = getmetatable(obj)
+            local idx = mt and type(mt.__index) == "table" and mt.__index
+            if idx then add(idx, "^") end
+            table.sort(names)
+            for i = 1, #names, 25 do
+                CK:Print("dump %s: %s", label, table.concat(names, " ", i, math.min(i + 24, #names)))
+            end
+        end
+        local main = GamepadMainActionBarFrame
+        local unit = main and main.PageUnit
+        dump("main", main)
+        dump("unit", unit)
+        local lb = unit and unit.actionBars and unit.actionBars.leftBar
+        dump("leftBar", lb)
+        dump("leftButton", CK.Paddles:LiveButton("bar:left:y"))
+    end
+    local count = 0
+    for _, bar in ipairs(BAR_KEYS and { "top", "left", "right", "bottom", "center", "both" } or {}) do
+        for _, key in ipairs(BAR_KEYS) do
+            local b = CK.Paddles:LiveButton("bar:" .. bar .. ":" .. key)
+            if b and b.SetAttribute and not b.ecSpy then
+                b.ecSpy = true
+                count = count + 1
+                local name = bar .. ":" .. key
+                hooksecurefunc(b, "SetAttribute", function(_, k, val)
+                    if k == "actionpage" and CK.db.settings.debug and T.drawnLayer and T.drawnLayer ~= "" then
+                        CK:Print("button %s actionpage=%s (layer %s, %.2fs)", name, tostring(val), T.drawnLayer, GetTime() % 1000)
+                    end
+                end)
+            end
+        end
+    end
+end
+
 function T:Draw()
+    if not self.spied then self:Spy() end
     local v = self.view
-    local layer = self:Layer()
+    -- Drawn only once a layer has held for a moment: two triggers never go
+    -- down in the same frame, so LT + RT passed through LT (or RT) on the
+    -- screen (the bindings stay realtime: only what is drawn waits)
+    local real = self:Layer()
+    local now = GetTime()
+    if real ~= self.seenLayer then
+        self.seenLayer, self.seenAt = real, now
+    end
+    if self.drawnLayer == nil or now - (self.seenAt or 0) >= 0.07 then
+        self.drawnLayer = real
+    end
+    local layer = self.drawnLayer
     local bar = layer ~= "" and CK.Mapping.LAYER_BAR[layer]
     local frame = bar and barFrame(bar)
     local compact = CK.Paddles.CompactBar()
@@ -703,16 +940,49 @@ function T:Draw()
     -- trigger really held): ours
     local topA = CK.Paddles:NativeButton("bar:top:a")
     local gameTop = topA ~= nil and topA.collapsed == false
+    if CK.db.settings.debug then
+        -- Debug only: the game's own state, printed when it changes
+        local parts = { "real=" .. tostring(real), "drawn=" .. tostring(layer), "gameTop=" .. tostring(gameTop) }
+        local actionBars = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit and GamepadMainActionBarFrame.PageUnit.actionBars
+        for name, b in pairs(actionBars or {}) do
+            local f = type(b) == "table" and b.BackgroundFocus
+            if f and f.IsShown and f:IsShown() then
+                parts[#parts + 1] = format("%s:focus a=%.2f real=%.2f", tostring(name), f:GetAlpha() or -1, hidden[f] or -1)
+            end
+        end
+        parts[#parts + 1] = format("ours=%s a=%.2f", tostring(v.focus:IsShown()), v.focus:GetAlpha() or -1)
+        local ob = bar and barFrame(bar)
+        parts[#parts + 1] = format("why: bar=%s onVis=%s lastFocus=%s why2=%s", tostring(bar), tostring(ob and ob:IsVisible()), tostring(self.lastFocus ~= nil), tostring(self.focusWhy))
+        local line = table.concat(parts, " | ")
+        if line ~= self.stateLine then
+            self.stateLine = line
+            CK:Print("state: %s", line)
+        end
+    end
     -- At the game's bar's scale (its size, Home > Gamepad): our buttons,
     -- counts and rings as big as its own, its offsets ours
     local main = GamepadMainActionBarFrame
     local k = main and main.GetEffectiveScale and CK.Plain(main:GetEffectiveScale())
     k = k and k / (UIParent:GetEffectiveScale() or 1)
     if k and k > 0 and math.abs((v:GetScale() or 1) - k) > 0.001 then v:SetScale(k) end
-    if frame and not compact and gameTop then
+    -- (Whatever the game shows: after a cast it leaves its own display on the
+    -- bar of the trigger held and never goes back to the top bar, log of 7
+    -- December: gameTop=false with LT up; the buttons are placed from the
+    -- game's own state in place(), so either works)
+    -- The game's display stuck on another bar (after some quick casts) with
+    -- nothing toggled and no trigger down: the top bar drawn as the active
+    -- one over it (the game's own state is not touched: writing it from here
+    -- taints it, taint watch of 7 December)
+    if layer == "" and real == "" and not gameTop and not compact and barFrame("top") then
+        v.trigger:Hide()
+        self:DrawActive("", "top", true)
+        self:Halo(nil)
+        return
+    end
+    if frame and not compact then
         v.trigger:Hide()
         self:DrawActive(layer, bar)
-        self:Halo(layer)
+        self:Halo(layer == self:Toggled() and layer or nil)
         return
     end
     self:ShowGame()
@@ -796,12 +1066,55 @@ end
 
 ---------------------------------------------------------------------------
 function T:Init()
+    -- Debug only: every printed line also kept in the saved variables
+    -- (ControllerKeyboardDB.debugLog, the last 600, written at /reload or
+    -- logout), to be read from the file
+    CK.db.debugLog = {}
+    local plain = CK.Print
+    CK.Print = function(self, msg, ...)
+        if CK.db.settings.debug then
+            local ok, text = pcall(function(...) return select("#", ...) > 0 and format(msg, ...) or tostring(msg) end, ...)
+            local log = CK.db.debugLog
+            log[#log + 1] = format("%.2f %s", GetTime() % 1000, ok and text or tostring(msg))
+            if #log > 600 then table.remove(log, 1) end
+        end
+        return plain(self, msg, ...)
+    end
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_REGEN_ENABLED")
     f:SetScript("OnEvent", function()
         if T.pending then T:Apply() end
+        if T.formRelease then T.formRelease = nil; T:Release() end
         if settings().features.toggleCombatRelease then T:Release() end
     end)
+    -- A form shift puts the triggers back to none engaged (in combat: once it
+    -- ends, the secure attributes can't be written before)
+    local form = CreateFrame("Frame")
+    form:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+    local lastForm = GetShapeshiftFormID and GetShapeshiftFormID()
+    form:SetScript("OnEvent", function()
+        local id = GetShapeshiftFormID and GetShapeshiftFormID()
+        if id == lastForm then return end
+        lastForm = id
+        if InCombatLockdown() then T.formRelease = true else T:Release() end
+    end)
+    -- Debug only: what the game does around a cast
+    local dbg = CreateFrame("Frame")
+    for _, e in ipairs({ "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_SHAPESHIFT_FORM",
+        "UPDATE_SHAPESHIFT_FORMS", "UPDATE_OVERRIDE_ACTIONBAR", "UPDATE_VEHICLE_ACTIONBAR", "UPDATE_POSSESS_BAR",
+        "PLAYER_TARGET_CHANGED", "CURRENT_SPELL_CAST_CHANGED", "UNIT_SPELLCAST_SENT" }) do
+        pcall(dbg.RegisterEvent, dbg, e)
+    end
+    dbg:SetScript("OnEvent", function(_, e, unit)
+        if CK.db.settings.debug and (e ~= "UNIT_SPELLCAST_SENT" or unit == "player") then
+            CK:Print("event %s (page %s, layer %s)", e, tostring(GetActionBarPage and GetActionBarPage()), tostring(T:Layer()))
+        end
+    end)
+    if EventRegistry and EventRegistry.RegisterCallback then
+        EventRegistry:RegisterCallback("Gamepad.RefreshFrameFocus", function()
+            if CK.db.settings.debug then CK:Print("event Gamepad.RefreshFrameFocus (layer %s)", tostring(T:Layer())) end
+        end, dbg)
+    end
     -- A game window, our panel or the chat keyboard takes the keys: the
     -- triggers and the bar keys back to them, and ours again after
     local function refresh()

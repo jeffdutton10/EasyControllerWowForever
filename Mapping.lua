@@ -1717,6 +1717,7 @@ function M:Repair()
     self:Yield()
     for combo, want in pairs(self.bound) do
         if GetBindingAction(combo, true) ~= want and not (CK.Toggle and CK.Toggle:Holds(combo)) then
+            debugSay("repair: %s is %s, wanted %s", combo, tostring(GetBindingAction(combo, true)), tostring(want))
             return self:Apply()
         end
     end
@@ -1727,6 +1728,7 @@ function M:Repair()
     if stack and #stack > 0 then return end
     for combo, want in pairs(self.taken) do
         if GetBindingAction(combo, true) ~= want and not (CK.Toggle and CK.Toggle:Holds(combo)) then
+            debugSay("repair (taken): %s is %s, wanted %s", combo, tostring(GetBindingAction(combo, true)), tostring(want))
             return self:Apply()
         end
     end
