@@ -114,7 +114,7 @@ local STICK_DIR_KEYS = {}
 for _, side in ipairs({ "L", "R" }) do
     for _, dir in ipairs({ "UP", "DOWN", "LEFT", "RIGHT" }) do STICK_DIR_KEYS["PAD" .. side .. "STICK" .. dir] = true end
 end
-local TEX = "Interface\\AddOns\\EasyController\\textures\\"
+local TEX = "Interface\\AddOns\\EasyControllerJeff\\textures\\"
 -- Slot `i` of a page of `n`: clockwise from the top, its angle (radians,
 -- clockwise from 12 o'clock) and its direction (x right, y up)
 local function slotAngle(i, n) return (i - 1) * 2 * math.pi / n end

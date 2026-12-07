@@ -2,7 +2,7 @@ local _, CK = ...
 
 -- Gamepad button glyphs: the game's own atlases when this client has them,
 -- otherwise the Claude Design textures shipped with the addon.
-local TEX = "Interface\\AddOns\\EasyController\\textures\\"
+local TEX = "Interface\\AddOns\\EasyControllerJeff\\textures\\"
 
 local FALLBACK = {
     A = "ck_g_a", B = "ck_g_b", X = "ck_g_x", Y = "ck_g_y",

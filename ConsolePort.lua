@@ -35,7 +35,7 @@ CK.Methods = CK.Methods or {}
 local M = { key = "consoleport", floating = true, ownButtons = true, width = 160, areaWidth = 160, height = 160 }
 CK.Methods.consoleport = M
 
-local TEX = "Interface\\AddOns\\EasyController\\textures\\consoleport\\"
+local TEX = "Interface\\AddOns\\EasyControllerJeff\\textures\\consoleport\\"
 local ESCAPE_BUTTON = "ControllerKeyboardEscapeButton"
 
 local Clamp = Clamp or function(v, lo, hi) return math.min(math.max(v, lo), hi) end
@@ -130,8 +130,8 @@ local Markers = {
     ["{rt7}"] = _ [[TARGETINGFRAME\UI-RaidTargetingIcon_7]],
     ["{rt8}"] = _ [[TARGETINGFRAME\UI-RaidTargetingIcon_8]],
 
-    [Cmd.Space] = _ [[AddOns\EasyController\textures\consoleport\IconSpace]],
-    [Cmd.Erase] = _ [[AddOns\EasyController\textures\consoleport\IconEraser]],
+    [Cmd.Space] = _ [[AddOns\EasyControllerJeff\textures\consoleport\IconSpace]],
+    [Cmd.Erase] = _ [[AddOns\EasyControllerJeff\textures\consoleport\IconEraser]],
     [Cmd.Enter] = _ [[RAIDFRAME\ReadyCheck-Ready]],
     [Cmd.Escape] = _ [[RAIDFRAME\ReadyCheck-NotReady]],
 

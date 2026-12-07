@@ -322,7 +322,7 @@ local function arrowFor(button)
             arrow:SetAtlas(ARROW_ATLAS, true)
         else
             -- Our own triangle, pointing up, in green
-            arrow:SetTexture("Interface\\AddOns\\EasyController\\textures\\ck_tri")
+            arrow:SetTexture("Interface\\AddOns\\EasyControllerJeff\\textures\\ck_tri")
             arrow:SetTexCoord(0, 1, 1, 0)
             arrow:SetVertexColor(0.25, 1, 0.25)
             arrow:SetSize(14, 14)

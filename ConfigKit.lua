@@ -9,7 +9,7 @@ local L = CK.L
 local K = {}
 CK.ConfigKit = K
 
-local TEX = "Interface\\AddOns\\EasyController\\textures\\"
+local TEX = "Interface\\AddOns\\EasyControllerJeff\\textures\\"
 K.TEX = TEX
 
 local function hex(h)

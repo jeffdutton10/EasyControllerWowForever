@@ -5,7 +5,7 @@ local L = CK.L
 -- suggestions, the input method's area, channel row, mouse buttons and help
 -- band. Coordinates are in px from the panel's top-left corner (y goes down);
 -- the width and the method area height come from the active input method.
-local TEX = "Interface\\AddOns\\EasyController\\textures\\"
+local TEX = "Interface\\AddOns\\EasyControllerJeff\\textures\\"
 local AREA_Y = 92
 
 local function rgb(hex)

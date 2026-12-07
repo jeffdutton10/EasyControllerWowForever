@@ -2,7 +2,8 @@ local _, CK = ...
 
 -- Trigger toggle (Home > Gamepad, off by default). A trigger pressed alone,
 -- with no other button while it is held, switches its bar on; pressed again,
--- back to the top bar. LT then RT, or both together: the bottom bar. A trigger held with a
+-- back to the top bar. Jeff's fork: a trigger always goes to its own bar (LT+RT, then RT:
+-- the RT bar); both together: the bottom bar. A trigger held with a
 -- button works as before, its bar back once it is released.
 --
 -- The game shows and uses a trigger's bar while the trigger's key is held
@@ -59,7 +60,16 @@ local TRIGGER = [[
                 end
             end
         elseif not owner:GetAttribute("ck-used-" .. t) then
-            owner:SetAttribute("ck-on-" .. t, not owner:GetAttribute("ck-on-" .. t) or nil)
+            -- Jeff: a trigger pressed alone goes straight to its own bar;
+            -- pressed again while its bar alone is on, back to the top bar
+            local onT = owner:GetAttribute("ck-on-" .. t)
+            local onO = owner:GetAttribute("ck-on-" .. other)
+            if onT and not onO then
+                owner:SetAttribute("ck-on-" .. t, nil)
+            else
+                owner:SetAttribute("ck-on-" .. t, true)
+                owner:SetAttribute("ck-on-" .. other, nil)
+            end
         end
     end
     owner:RunAttribute("ck-apply")
